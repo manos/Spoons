@@ -11,7 +11,7 @@
 
 local obj = {
   name = "PasteToPicker",
-  version = "1.2.0",
+  version = "1.2.1",
   author = "manos",
   license = "MIT - see LICENSE",
   homepage = "https://github.com/manos/Spoons",
@@ -23,6 +23,7 @@ local SAVE_DIR    = "/tmp"
 local POLL_INTERVAL = 0.05
 local STEP_TIMEOUT = 3
 local PATH_SETTLE_TIME = 0.15
+local ACTION_TIMEOUT = 1
 
 local function now()
   return hs.timer.absoluteTime() / 1e9
@@ -47,6 +48,12 @@ end
 local function modifiersReleased()
   local flags = hs.eventtap.checkKeyboardModifiers()
   return not (flags.cmd or flags.ctrl or flags.alt or flags.shift or flags.fn)
+end
+
+local function pressKey(modifiers, key)
+  -- Post keyUp with empty flags so synthetic modifiers do not linger in checkKeyboardModifiers().
+  hs.eventtap.event.newKeyEvent(modifiers, key, true):post()
+  hs.eventtap.event.newKeyEvent({}, key, false):post()
 end
 
 local function openButton(window)
@@ -161,12 +168,12 @@ function obj:pasteImageToPicker()
     if operation.phase == "release" then
       if not modifiersReleased() then return end
       if not window then finish("cancelled", "Open a file picker first"); return end
-      if identifier ~= "GoToWindow" then hs.eventtap.keyStroke({"cmd", "shift"}, "g", 0) end
+      if identifier ~= "GoToWindow" then pressKey({"cmd", "shift"}, "g") end
       transition("field")
     elseif operation.phase == "field" then
       if identifier ~= "GoToWindow" or not isPathField or not attribute(field, "AXEnabled") then return end
       if not modifiersReleased() then return end
-      hs.eventtap.keyStroke({"cmd"}, "a", 0)
+      pressKey({"cmd"}, "a")
       hs.eventtap.keyStrokes(path)
       transition("path")
     elseif operation.phase == "path" then
@@ -176,13 +183,14 @@ function obj:pasteImageToPicker()
     elseif operation.phase == "confirm" then
       if not matches then finish("cancelled", "The path changed; please try the shortcut again"); return end
       if now() - operation.pathReadyAt < PATH_SETTLE_TIME or not modifiersReleased() then return end
-      hs.eventtap.keyStroke({}, "return", 0)
+      pressKey({}, "return")
       transition("selection")
     elseif operation.phase == "selection" then
       local button = identifier == "open-panel" and openButton(window)
       if button and attribute(button, "AXEnabled") and modifiersReleased() then
         -- Target the picker button directly: a second Return could reach the app.
         transition("submission")
+        button:setTimeout(ACTION_TIMEOUT)
         if not button:performAction("AXPress") then
           finish("error", "Couldn't confirm the file picker. Please click Open/Upload.")
         end

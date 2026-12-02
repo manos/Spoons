@@ -3,12 +3,19 @@ local failures = 0
 
 local function fixture(options)
   options = options or {}
-  local world = {now = 0, timers = {}, alerts = {}, keys = {}, typed = 0, stray = 0, selected = false, presses = 0, submitted = false}
+  local world = {now = 0, timers = {}, alerts = {}, keys = {}, typed = 0, stray = 0, selected = false, presses = 0, submitted = false, syntheticMods = {}}
   world.go = options.alreadyOpen or false
   world.readyAt = world.go and 0 or math.huge
+  local function copyMods(mods)
+    local flags = {}
+    for _, mod in ipairs(mods or {}) do flags[mod] = true end
+    return flags
+  end
   local function element(attributes)
+    local timeout = 1
     return {
-      setTimeout = function() return true end,
+      setTimeout = function(_, seconds) timeout = seconds; return true end,
+      getTimeout = function() return timeout end,
       attributeValue = function(_, key)
         local value = attributes[key]
         if type(value) == "function" then return value() end
@@ -22,6 +29,7 @@ local function fixture(options)
     assert(world.selected and world.text == world.savedPath, "must select the exact image first")
     world.presses = world.presses + 1
     if options.pressFails then return nil end
+    if options.pressDuration and self:getTimeout() < options.pressDuration then return false end
     if not options.stuck then world.closeAt = world.now + (options.closeDelay or 0.2) end
     return self
   end
@@ -39,15 +47,21 @@ local function fixture(options)
   local other = {pid = function() return 20 end}
   local ax = element({AXFocusedWindow = currentWindow,
     AXFocusedUIElement = function() return world.go and world.now >= world.readyAt and field or nil end})
-  local function keyStroke(mods, key)
-    world.keys[#world.keys + 1] = {key = key, at = world.now}
-    if key == "g" then world.go = true; world.readyAt = world.now + (options.delay or 0.75)
-    elseif key == "a" then world.text = ""
+  local function dispatchKey(mods, key)
+    world.keys[#world.keys + 1] = {key = key, mods = copyMods(mods), at = world.now}
+    if key == "g" and copyMods(mods).cmd and copyMods(mods).shift then world.go = true; world.readyAt = world.now + (options.delay or 0.75)
+    elseif key == "a" and copyMods(mods).cmd then world.text = ""
     elseif key == "return" then
       if world.go and world.now >= world.readyAt and world.text == world.savedPath then
         world.selectionAt = world.now + 0.2
       else world.stray = world.stray + 1 end
     end
+  end
+  local function keyStroke(mods, key)
+    -- Mirrors hs.eventtap.keyStroke: both keyDown and keyUp carry `mods`,
+    -- leaving synthetic modifier flags set in macOS's combined event state.
+    world.syntheticMods = copyMods(mods)
+    dispatchKey(mods, key)
   end
   _G.hs = {
     application = {frontmostApplication = function()
@@ -85,14 +99,27 @@ local function fixture(options)
       end,
     },
     eventtap = {
-      checkKeyboardModifiers = function() return world.now < (options.releaseAt or 0) and {ctrl = true, alt = true, cmd = true} or {} end,
+      checkKeyboardModifiers = function()
+        local flags = {}
+        if world.now < (options.releaseAt or 0) then flags.ctrl = true; flags.alt = true; flags.cmd = true end
+        for k, v in pairs(world.syntheticMods) do if v then flags[k] = true end end
+        return flags
+      end,
       keyStroke = keyStroke,
       keyStrokes = function(text)
+        world.syntheticMods = {}
         world.typed = world.typed + 1
         if world.go and world.now >= world.readyAt then world.text = text else world.stray = world.stray + 1 end
       end,
-      event = {newKeyEvent = function(_, key, down)
-        return {setFlags = function(self) return self end, post = function() if down then keyStroke({}, key) end end}
+      event = {newKeyEvent = function(mods, key, down)
+        local eventFlags = copyMods(mods)
+        return {
+          setFlags = function(self, flags) eventFlags = flags or {}; return self end,
+          post = function()
+            world.syntheticMods = eventFlags
+            if down then dispatchKey(mods, key) end
+          end,
+        }
       end},
     },
   }
@@ -177,5 +204,12 @@ test("reports a failed Finder write", {
 end)
 test("Finder open panel still submits the image", {finder = true}, function(w)
   assert(w.submitted and w.savedPath:match("^/tmp/"))
+end)
+test("clears synthetic modifier flags after opening Go to Folder", {}, function(w, spoon)
+  assert(w.submitted and spoon.lastResult.state == "submitted")
+  assert(next(w.syntheticMods) == nil, "synthetic modifier flags remained stuck")
+end)
+test("raises AX timeout before pressing a slow Open button", {pressDuration = 0.1}, function(w, spoon)
+  assert(w.presses == 1 and w.submitted and spoon.lastResult.state == "submitted")
 end)
 os.exit(failures == 0 and 0 or 1)
