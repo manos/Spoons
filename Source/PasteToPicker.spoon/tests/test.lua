@@ -156,6 +156,11 @@ end)
 test("waits for shortcut modifiers to be released", {releaseAt = 0.5}, function(w)
   assert(w.selected and w.keys[1].at >= 0.5)
 end)
+test("attaches on the first attempt when modifier flags stay set", {
+  releaseAt = math.huge,
+}, function(w, spoon)
+  assert(w.submitted and w.presses == 1 and w.stray == 0, spoon.lastResult.state)
+end)
 test("reuses an already open path field", {alreadyOpen = true}, function(w)
   assert(w.selected)
   for _, event in ipairs(w.keys) do assert(event.key ~= "g", "reopened an existing path sheet") end

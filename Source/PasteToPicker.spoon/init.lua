@@ -11,7 +11,7 @@
 
 local obj = {
   name = "PasteToPicker",
-  version = "1.2.1",
+  version = "1.2.2",
   author = "manos",
   license = "MIT - see LICENSE",
   homepage = "https://github.com/manos/Spoons",
@@ -21,6 +21,7 @@ local obj = {
 local SAVE_DIR    = "/tmp"
 
 local POLL_INTERVAL = 0.05
+local MODIFIER_RELEASE_GRACE = 0.6
 local STEP_TIMEOUT = 3
 local PATH_SETTLE_TIME = 0.15
 local ACTION_TIMEOUT = 1
@@ -51,7 +52,8 @@ local function modifiersReleased()
 end
 
 local function pressKey(modifiers, key)
-  -- Post keyUp with empty flags so synthetic modifiers do not linger in checkKeyboardModifiers().
+  -- Native panels can run out of process. Let macOS route each event to
+  -- the focused control, specifying exactly which modifiers belong to it.
   hs.eventtap.event.newKeyEvent(modifiers, key, true):post()
   hs.eventtap.event.newKeyEvent({}, key, false):post()
 end
@@ -158,7 +160,7 @@ function obj:pasteImageToPicker()
     self.lastResult.phase = operation.phase
     self.lastResult.window = identifier
     self.lastResult.pathMatches = matches
-    if now() >= operation.deadline then
+    if operation.phase ~= "release" and now() >= operation.deadline then
       finish("timeout", operation.phase == "submission"
         and "The picker stayed open after confirmation. Please check it."
         or "The picker didn't select the image. Please try the shortcut again.")
@@ -166,13 +168,13 @@ function obj:pasteImageToPicker()
     end
 
     if operation.phase == "release" then
-      if not modifiersReleased() then return end
+      -- A stale session flag needn't block events with explicit modifiers.
+      if now() - operation.started < MODIFIER_RELEASE_GRACE and not modifiersReleased() then return end
       if not window then finish("cancelled", "Open a file picker first"); return end
       if identifier ~= "GoToWindow" then pressKey({"cmd", "shift"}, "g") end
       transition("field")
     elseif operation.phase == "field" then
       if identifier ~= "GoToWindow" or not isPathField or not attribute(field, "AXEnabled") then return end
-      if not modifiersReleased() then return end
       pressKey({"cmd"}, "a")
       hs.eventtap.keyStrokes(path)
       transition("path")
@@ -182,12 +184,12 @@ function obj:pasteImageToPicker()
       transition("confirm")
     elseif operation.phase == "confirm" then
       if not matches then finish("cancelled", "The path changed; please try the shortcut again"); return end
-      if now() - operation.pathReadyAt < PATH_SETTLE_TIME or not modifiersReleased() then return end
+      if now() - operation.pathReadyAt < PATH_SETTLE_TIME then return end
       pressKey({}, "return")
       transition("selection")
     elseif operation.phase == "selection" then
       local button = identifier == "open-panel" and openButton(window)
-      if button and attribute(button, "AXEnabled") and modifiersReleased() then
+      if button and attribute(button, "AXEnabled") then
         -- Target the picker button directly: a second Return could reach the app.
         transition("submission")
         button:setTimeout(ACTION_TIMEOUT)

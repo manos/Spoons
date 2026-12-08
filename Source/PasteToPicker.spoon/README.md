@@ -21,7 +21,7 @@ Copy an image, open the app's file picker, press Control–Option–Command–V,
 
 Calling `spoon.PasteToPicker:bindHotkeys()` without a mapping uses this default. With SpoonInstall, use `hotkeys = "default"`. Explicit mappings remain supported.
 
-It waits for modifier release and the native path field, verifies the typed filename, then confirms the path and presses the enabled Open/Upload button once. It waits for the picker to close and cancels on an app switch or timeout. The clipboard stays unchanged. Designed for native Open dialogs, including Safari upload pickers; custom file pickers and Save dialogs are not supported.
+It briefly waits for shortcut release, sends the filename once the native path field is ready, verifies the typed filename, then confirms the path and presses the enabled Open/Upload button once. It waits for the picker to close and cancels on an app switch or timeout. The clipboard stays unchanged. Designed for native Open dialogs, including Safari upload pickers; custom file pickers and Save dialogs are not supported.
 
 ## Privacy and temporary files
 
